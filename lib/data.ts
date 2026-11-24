@@ -1,10 +1,13 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Hotel, Room } from "./types";
 
+const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
 // Server-only. Uses Supabase when configured, otherwise built-in demo hotels so the site runs with zero setup.
 export const db =
-  process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY
-    ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY, { auth: { persistSession: false } })
+  supabaseUrl && supabaseAnonKey
+    ? createClient(supabaseUrl, supabaseAnonKey, { auth: { persistSession: false } })
     : null;
 
 type SeedRoom = [name: string, price: number, capacity: number, beds: string];

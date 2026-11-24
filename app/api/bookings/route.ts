@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
-import { getUserBySession, createBooking, getUserBookings } from "@/lib/db";
-import { fetchHotels } from "@/lib/data";
+import { getUserBySession, createBooking, getUserBookings, getDb } from "@/lib/db";
+import { fetchHotels, db } from "@/lib/data";
 
 export const runtime = "nodejs";
 
@@ -14,6 +14,34 @@ const bookingSchema = z.object({
   guests: z.coerce.number().int().min(1, "At least 1 guest is required"),
   specialRequests: z.string().max(500).optional(),
 });
+
+// Helper to push bookings to Supabase
+async function pushToSupabase(b: any) {
+  if (!db) return;
+  try {
+    await db.from("bookings").upsert({
+      id: b.id,
+      hotel_name: b.hotel_name,
+      hotel_slug: b.hotel_slug,
+      hotel_city: b.hotel_city,
+      hotel_country: b.hotel_country,
+      hotel_image: b.hotel_image,
+      room_name: b.room_name,
+      room_price: b.room_price,
+      check_in: b.check_in,
+      check_out: b.check_out,
+      guests: b.guests,
+      nights: b.nights,
+      total_price: b.total_price,
+      special_requests: b.special_requests,
+      status: b.status,
+      user_name: b.user_name,
+      user_email: b.user_email,
+    }, { onConflict: "id" });
+  } catch (err) {
+    console.warn("Could not sync booking to Supabase:", err);
+  }
+}
 
 export async function GET() {
   try {
@@ -29,6 +57,14 @@ export async function GET() {
     }
 
     const bookings = getUserBookings(user.id);
+
+    // If Supabase is connected, auto-sync any unsynced bookings to Supabase
+    if (db && bookings.length > 0) {
+      for (const b of bookings) {
+        await pushToSupabase(b);
+      }
+    }
+
     return NextResponse.json({ bookings });
   } catch (err) {
     console.error("GET /api/bookings error:", err);
@@ -40,14 +76,7 @@ export async function POST(req: Request) {
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get("stayscape_session")?.value;
-    if (!token) {
-      return NextResponse.json({ error: "Please log in to complete your booking." }, { status: 401 });
-    }
-
-    const user = getUserBySession(token);
-    if (!user) {
-      return NextResponse.json({ error: "Please log in to complete your booking." }, { status: 401 });
-    }
+    const user = token ? getUserBySession(token) : null;
 
     const body = await req.json().catch(() => null);
     const parsed = bookingSchema.safeParse(body);
@@ -89,9 +118,9 @@ export async function POST(req: Request) {
     const totalPrice = nights * room.price;
 
     const booking = createBooking({
-      userId: user.id,
-      userName: user.name,
-      userEmail: user.email,
+      userId: user?.id || "guest",
+      userName: user?.name || "Guest Traveler",
+      userEmail: user?.email || "guest@stayscape.local",
       hotelSlug: hotel.slug,
       hotelName: hotel.name,
       hotelCity: hotel.city,
@@ -108,6 +137,9 @@ export async function POST(req: Request) {
       specialRequests,
     });
 
+    // Also sync directly to Supabase if connected
+    await pushToSupabase(booking);
+
     return NextResponse.json({
       message: "Booking confirmed successfully!",
       booking,
@@ -117,4 +149,3 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Could not create booking. Please try again." }, { status: 500 });
   }
 }
-
